@@ -32,8 +32,6 @@ services:
         reservations:
           cpus: '1'
           memory: 2G
-        memswap_limit: 5G
-        mem_swappiness: 0
 
 # Create the internal bridge network for container communication
 networks:
