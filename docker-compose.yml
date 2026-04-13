@@ -10,24 +10,33 @@ services:
     restart: unless-stopped # Restart policy
     working_dir: /app # Set working directory
     networks:
-      - shark
-    # Tmpfs mounts to keep temporary files in RAM
+      - gmaps-network
+    # Tmpfs mounts to keep temporary files in RAM (increased for better performance)
     tmpfs:
-      - /tmp:size=512M
-      - /dev/shm:size=2G
-    # Optional: Add environment variables if needed for configuration
-    # environment:
-    #   - HEADLESS_MODE=true
-    cpu_shares: 512
-    cpuset: "0"
+      - /tmp:size=1G
+      - /dev/shm:size=4G
+    environment:
+      - CHROME_HEADLESS=1
+      - CHROME_NO_SANDBOX=1
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
     deploy:
       resources:
         limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
           cpus: '1'
-          memory: 3G
+          memory: 2G
+        memswap_limit: 5G
+        mem_swappiness: 0
 
-# Create the external network first with:
-# docker network create shark
+# Create the internal bridge network for container communication
 networks:
-  shark:
-    external: true
+  gmaps-network:
+    driver: bridge
+    internal: false

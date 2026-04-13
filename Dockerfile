@@ -4,6 +4,14 @@ FROM python:3.10-slim
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# Puppeteer/Playwright environment variables
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# Node memory options for Chromium
+ENV NODE_OPTIONS="--max-old-space-size=3072"
+# Chrome flags for better memory management
+ENV CHROME_HEADLESS=1
+ENV CHROME_NO_SANDBOX=1
 
 # Set work directory
 WORKDIR /app
@@ -14,11 +22,20 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # --- Playwright dependencies ---
     libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 \
+    # --- Swap file utility ---
+    procps \
     # --- Other useful packages ---
     curl \
     # --- Cleanup ---
     && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false \
     && rm -rf /var/lib/apt/lists/*
+
+# Create swap file for better memory management (2GB)
+RUN echo 'vm.swappiness=1' >> /etc/sysctl.conf && \
+    dd if=/dev/zero of=/swapfile bs=1M count=2048 && \
+    chmod 600 /swapfile && \
+    mkswap /swapfile && \
+    swapon /swapfile
 
 # Copy the requirements file into the container at /app
 COPY requirements.txt setup.py ./

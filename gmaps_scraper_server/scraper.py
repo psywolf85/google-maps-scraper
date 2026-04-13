@@ -4,8 +4,11 @@ import re
 import random
 import logging
 import os
+import functools
+from datetime import datetime
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 from urllib.parse import urlencode
+import aiohttp
 
 # Import the extraction functions from our helper module
 from . import extractor
@@ -13,11 +16,27 @@ from . import extractor
 # --- Logging Configuration ---
 logger = logging.getLogger(__name__)
 
-# --- Constants ---
+# --- Timeout Constants ---
+# Navigation and page loading
+NAVIGATION_TIMEOUT = 60000  # 60 seconds for page navigation
+PAGE_LOAD_TIMEOUT = 30000   # 30 seconds for page content loading
+ELEMENT_TIMEOUT = 10000     # 10 seconds for element detection
+SCROLL_TIMEOUT = 15000      # 15 seconds for scroll operations
+
+# Retry configuration
+MAX_RETRIES = 3
+RETRY_DELAY = 1.0           # 1 second initial delay
+RETRY_BACKOFF_MULTIPLIER = 2.0
+
+# Network request timeouts
+HTTP_TIMEOUT_SECONDS = 30
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS)
+
+# Scraping configuration
 BASE_URL = "https://www.google.com/maps/search/"
-DEFAULT_TIMEOUT = 30000  # 30 seconds for navigation and selectors
-SCROLL_PAUSE_TIME = 1.5  # Pause between scrolls
-MAX_SCROLL_ATTEMPTS_WITHOUT_NEW_LINKS = 5 # Stop scrolling if no new links found after this many scrolls
+SCROLL_PAUSE_TIME = 1.5     # Pause between scrolls
+MAX_SCROLL_ATTEMPTS_WITHOUT_NEW_LINKS = 5  # Stop scrolling if no new links found
+DEFAULT_TIMEOUT = 30000     # 30 seconds default timeout
 
 # User agent rotation for anti-detection
 USER_AGENTS = [
@@ -26,11 +45,86 @@ USER_AGENTS = [
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 ]
 
+# --- Retry Decorator ---
+def with_retry(max_retries=MAX_RETRIES, delay=RETRY_DELAY, backoff=RETRY_BACKOFF_MULTIPLIER):
+    """
+    Decorator to retry async functions on failure with exponential backoff.
+    """
+    def decorator(func):
+        @functools.wraps(func)
+        async def wrapper(*args, **kwargs):
+            last_exception = None
+            for attempt in range(max_retries):
+                try:
+                    return await func(*args, **kwargs)
+                except (PlaywrightTimeoutError, aiohttp.ClientError, Exception) as e:
+                    last_exception = e
+                    if attempt < max_retries - 1:
+                        wait_time = delay * (backoff ** attempt)
+                        logger.warning(
+                            f"Attempt {attempt + 1}/{max_retries} failed for {func.__name__}: {e}. "
+                            f"Retrying in {wait_time:.1f}s..."
+                        )
+                        await asyncio.sleep(wait_time)
+            logger.error(f"All {max_retries} retries failed for {func.__name__}. Last error: {last_exception}")
+            raise last_exception
+        return wrapper
+    return decorator
+
+
+# --- Connection Monitor ---
+class ConnectionMonitor:
+    """
+    Monitors network and browser connection health.
+    Provides diagnostics for connection issues.
+    """
+    
+    def __init__(self):
+        self.connection_issues = 0
+        self.last_check_time = None
+        self.health_threshold = 3  # Number of issues before marking unhealthy
+    
+    async def check_connectivity(self, url: str, timeout: int = 10000) -> bool:
+        """
+        Check if a URL is reachable.
+        
+        Args:
+            url: URL to check
+            timeout: Timeout in milliseconds
+            
+        Returns:
+            bool: True if reachable, False otherwise
+        """
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout/1000)) as session:
+                async with session.get(url, allow_redirects=True) as response:
+                    return response.status == 200
+        except Exception as e:
+            logger.warning(f"Connectivity check failed for {url}: {e}")
+            self.connection_issues += 1
+            return False
+    
+    def record_issue(self, issue_type: str, details: str = ""):
+        """Record a connection issue."""
+        self.connection_issues += 1
+        logger.warning(f"Connection issue [{issue_type}]: {details}")
+    
+    def reset_issues(self):
+        """Reset connection issue counter."""
+        self.connection_issues = 0
+        self.last_check_time = datetime.now()
+    
+    def is_healthy(self) -> bool:
+        """Check if connection is healthy."""
+        return self.connection_issues < self.health_threshold
+
+
+# --- Helper Functions ---
 def random_delay(min_sec=1.0, max_sec=2.0):
     """Returns random delay for anti-detection"""
     return random.uniform(min_sec, max_sec)
 
-# --- Helper Functions ---
+
 def create_search_url(query, lang="en", geo_coordinates=None, zoom=None):
     """Creates a Google Maps search URL."""
     params = {'q': query, 'hl': lang}
@@ -38,16 +132,17 @@ def create_search_url(query, lang="en", geo_coordinates=None, zoom=None):
     # For simplicity, starting with basic query search
     return BASE_URL + "?" + urlencode(params)
 
+@with_retry(max_retries=3)
 async def scrape_place_details(context, link, semaphore):
     """
     Scrapes details for a single place using a new page from the browser context.
     Uses a semaphore to limit concurrency.
-
+    
     Args:
         context: Playwright browser context
         link (str): URL to the place page
         semaphore: asyncio.Semaphore for concurrency control
-
+    
     Returns:
         dict: Place data dictionary
     """
@@ -371,14 +466,16 @@ async def scrape_google_maps(query, max_places=None, lang="en", headless=True, c
 
             await browser.close()
 
-        except PlaywrightTimeoutError:
-            logger.error(f"Timeout error during scraping process.")
+       except PlaywrightTimeoutError as e:
+            logger.error(f"Timeout error during scraping process: {e}")
+            raise
         except Exception as e:
             logger.error(f"An error occurred during scraping: {e}", exc_info=True)
+            raise
         finally:
             # Ensure browser is closed if an error occurred mid-process
             if browser and browser.is_connected():
                 await browser.close()
-
+    
     logger.info(f"Scraping finished. Found details for {len(results)} places.")
     return results
