@@ -30,13 +30,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false \
     && rm -rf /var/lib/apt/lists/*
 
-# Create swap file for better memory management (2GB)
-RUN echo 'vm.swappiness=1' >> /etc/sysctl.conf && \
-    dd if=/dev/zero of=/swapfile bs=1M count=2048 && \
-    chmod 600 /swapfile && \
-    mkswap /swapfile && \
-    swapon /swapfile
-
 # Copy the requirements file into the container at /app
 COPY requirements.txt setup.py ./
 
