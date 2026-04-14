@@ -208,14 +208,31 @@ def get_gps_coordinates(html_content, metadata):
 
     return None
 
-def get_complete_address(html_content):
-    """Extracts the complete address from HTML."""
+def get_complete_address(html_content, metadata=None):
+    """Extracts the complete address from HTML with multi-language support."""
     # STABLE: Try semantic selectors first (accessibility attributes)
+    # Multi-language patterns: English, German, French, Spanish, Italian, etc.
     patterns = [
-        r'aria-label="Address:\s*([^"]+)"',  # HIGHLY STABLE - accessibility required
+        # English
+        r'aria-label="Address:\s*([^\"]+)"',  # HIGHLY STABLE - accessibility
+        # German
+        r'aria-label="Adresse:\s*([^\"]+)"',  # HIGHLY STABLE - German
+        # French
+        r'aria-label="Adresse:\s*([^\"]+)"',  # Same pattern as German
+        # Spanish
+        r'aria-label="Dirección:\s*([^\"]+)"',  # HIGHLY STABLE - Spanish
+        # Italian
+        r'aria-label="Indirizzo:\s*([^\"]+)"',  # HIGHLY STABLE - Italian
+        # Portuguese
+        r'aria-label="Endereço:\s*([^\"]+)"',  # HIGHLY STABLE - Portuguese
+        # Dutch
+        r'aria-label="Adres:\s*([^\"]+)"',  # HIGHLY STABLE - Dutch
+        # Fallback: data-item-id patterns
         r'data-item-id="address"[^>]*aria-label="([^"]+)"',  # STABLE - semantic + aria-label
         r'button[^>]*data-item-id="address"[^>]*>([^<]+)<',  # STABLE - semantic selector
+        # JSON-like pattern
         r'"formatted_address"\s*:\s*"([^"]+)"',  # MODERATE - JSON-like pattern
+        # Generic pattern for address text (starts with number)
         r'button[^>]*aria-label="[^"]*([0-9]+[^",]{15,80})"',  # MODERATE - generic pattern
     ]
 
@@ -223,13 +240,22 @@ def get_complete_address(html_content):
         address = extract_from_html(html_content, pattern, 1)
         if address:
             cleaned = clean_html_text(address)
-            # Validate it looks like an address (has some numbers and letters)
+            # Validate it looks like an address (has some numbers and letters, reasonable length)
             if cleaned and len(cleaned) > 10 and re.search(r'\d', cleaned):
                 return cleaned
 
+    # Fallback: Extract from page title if it contains address-like pattern
+    # This is a fallback when no proper address element exists
+    title_match = re.search(r'([^|]+)\s*\|?\s*Google Maps', html_content)
+    if title_match:
+        title = title_match.group(1).strip()
+        # Validate: title should have at least some structure
+        if title and len(title) > 20:
+            return title
+
     return None
 
-def get_rating(html_content):
+def get_rating(html_content, metadata=None):
     """Extracts the average star rating from HTML."""
     # HIGHLY STABLE: aria-label with stars (accessibility required)
     rating_str = extract_from_html(html_content, r'aria-label="([\d.]+)\s+stars?"', 1)
@@ -251,7 +277,7 @@ def get_rating(html_content):
 
     return None
 
-def get_reviews_count(html_content):
+def get_reviews_count(html_content, metadata=None):
     """Extracts the total number of reviews from HTML."""
     # MODERATE STABILITY: Text patterns (format could change but unlikely)
     patterns = [
@@ -274,14 +300,17 @@ def get_reviews_count(html_content):
 
     return None
 
-def get_website(html_content):
+def get_website(html_content, metadata=None):
     """Extracts the primary website link from HTML."""
-    # STABLE: Try semantic selectors first
+    # STABLE: Try semantic selectors first - extract href directly
     patterns = [
+        r'<a[^>]*href="([^"]+)"[^>]*aria-label="Website:[^\"]*"',  # PRIMARY: href with aria-label
         r'data-item-id="authority"[^>]*href="([^"]+)"',  # HIGHLY STABLE - semantic ID
-        r'aria-label="Website:\s*([^"]+)"',  # HIGHLY STABLE - accessibility attribute
-        r'<a[^>]*aria-label="[^"]*[Ww]ebsite[^"]*"[^>]*href="([^"]+)"',  # STABLE - aria-label variant
         r'data-tooltip="Open website"[^>]*href="([^"]+)"',  # MODERATE - data attribute
+        # Multi-language support for website button hrefs
+        r'<a[^>]*href="([^"]+)"[^>]*aria-label="[^\\"]*[Ss]ite[^^\\"]*[Ww]eb[^\"]*"',  # French: "Site Web"
+        r'<a[^>]*href="([^"]+)"[^>]*aria-label="[^\\"]*[Ww]ebsite[^\"]*"',  # English variant
+        r'<a[^>]*href="([^"]+)"[^>]*aria-label="[^\\"]*[Ss]ite[^^\\"]*"[^>]*>[^\\"]*[Ss]ite[^^\\"]*<',  # Generic site
     ]
 
     for pattern in patterns:
@@ -295,9 +324,17 @@ def get_website(html_content):
                     website = 'https://' + website
                 return website
 
+    # Fallback: Extract from aria-label text (e.g., "Website: a2architekten.ch")
+    # and try to construct URL from the domain name
+    aria_website = extract_from_html(html_content, r'aria-label="Website:\s*([^"]+)"', 1)
+    if aria_website:
+        domain = clean_html_text(aria_website)
+        if domain and '.' in domain:
+            return 'https://' + domain
+
     return None
 
-def get_phone_number(html_content):
+def get_phone_number(html_content, metadata=None):
     """Extracts and standardizes the primary phone number from HTML."""
     # STABLE: Try semantic selectors first
     patterns = [
@@ -305,7 +342,7 @@ def get_phone_number(html_content):
         r'href="tel:([^"]+)"',  # HIGHLY STABLE - standard tel: protocol
         r'data-item-id="phone[^"]*"[^>]*aria-label="[^"]*([^"]+)"',  # STABLE - semantic + aria
         r'data-tooltip="Call"[^>]*href="tel:([^"]+)"',  # MODERATE - data attribute
-        r'button[^>]*aria-label="[^"]*(\+?1?\s*\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})[^"]*"',  # MODERATE - pattern in aria-label
+        r'button[^>]*aria-label="[^"]*(\+?1?\s*\(\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})[^"]*"',  # MODERATE - pattern in aria-label
     ]
 
     for pattern in patterns:
@@ -319,7 +356,7 @@ def get_phone_number(html_content):
 
     return None
 
-def get_categories(html_content):
+def get_categories(html_content, metadata=None):
     """Extracts the list of categories/types from HTML."""
     # STABLE: Try semantic/aria-label patterns first
     patterns = [
@@ -370,7 +407,7 @@ def get_categories(html_content):
 
     return None
 
-def get_thumbnail(html_content):
+def get_thumbnail(html_content, metadata=None):
     """Extracts the main thumbnail image URL from HTML."""
     # STABLE: Try semantic patterns first
     patterns = [
@@ -391,7 +428,7 @@ def get_thumbnail(html_content):
 
     return None
 
-def get_hours(html_content):
+def get_hours(html_content, metadata=None):
     """Extracts business hours from HTML."""
     # HIGHLY STABLE: aria-labels contain hour information
     patterns = [
@@ -418,10 +455,17 @@ def get_hours(html_content):
 
     return None
 
-def extract_place_data(html_content):
+def extract_place_data(html_content, fields=None):
     """
     High-level function to orchestrate extraction from HTML content.
     Updated to extract from rendered HTML DOM instead of JSON (Google Maps changed structure).
+    
+    Args:
+        html_content: The HTML content from Google Maps place page
+        fields (list, optional): Specific fields to extract. If None, all fields are extracted.
+    
+    Returns:
+        dict: Place data dictionary with only requested fields
     """
     # Extract minimal metadata from APP_INITIALIZATION_STATE JSON (place_id, coordinates, CID)
     json_str = extract_initial_json(html_content)
@@ -432,32 +476,52 @@ def extract_place_data(html_content):
             logger.debug("Could not extract metadata from APP_INITIALIZATION_STATE")
     else:
         logger.debug("APP_INITIALIZATION_STATE not found in HTML")
-
-    # Extract all fields from HTML DOM (primary method) and metadata (fallback)
-    place_details = {
-        "name": get_main_name(html_content, metadata),
-        "place_id": get_place_id(html_content, metadata),
-        "coordinates": get_gps_coordinates(html_content, metadata),
-        "address": get_complete_address(html_content),
-        "rating": get_rating(html_content),
-        "reviews_count": get_reviews_count(html_content),
-        "reviews_url": get_reviews_url(html_content, metadata),
-        "categories": get_categories(html_content),
-        "website": get_website(html_content),
-        "phone": get_phone_number(html_content),
-        "thumbnail": get_thumbnail(html_content),
-        "hours": get_hours(html_content),
-        # Add other fields as needed
+    
+    # Define all available fields and their extraction functions
+    ALL_FIELDS = {
+        "name": ("name", get_main_name),
+        "place_id": ("place_id", get_place_id),
+        "coordinates": ("coordinates", get_gps_coordinates),
+        "address": ("address", get_complete_address),
+        "rating": ("rating", get_rating),
+        "reviews_count": ("reviews_count", get_reviews_count),
+        "reviews_url": ("reviews_url", get_reviews_url),
+        "categories": ("categories", get_categories),
+        "website": ("website", get_website),
+        "phone": ("phone", get_phone_number),
+        "thumbnail": ("thumbnail", get_thumbnail),
+        "hours": ("hours", get_hours),
     }
-
-    # Filter out None values
-    place_details = {k: v for k, v in place_details.items() if v is not None}
-
+    
+    # Determine which fields to extract
+    if fields is None:
+        # Default: extract all fields
+        extract_list = list(ALL_FIELDS.keys())
+    else:
+        # Filter to only requested fields (case-insensitive matching)
+        fields_lower = [f.lower() for f in fields]
+        extract_list = [key for key in ALL_FIELDS.keys() if key.lower() in fields_lower]
+    
+    if not extract_list:
+        logger.warning("No valid fields specified for extraction")
+        return None
+    
+    # Extract only the requested fields
+    place_details = {}
+    for field_name, (output_key, extract_func) in ALL_FIELDS.items():
+        if field_name in extract_list:
+            try:
+                value = extract_func(html_content, metadata)
+                if value is not None:
+                    place_details[output_key] = value
+            except Exception as e:
+                logger.warning(f"Error extracting {field_name}: {e}")
+    
     if not place_details or not place_details.get('name'):
         logger.warning("Failed to extract sufficient place data from HTML")
         return None
-
-    logger.info(f"Successfully extracted data for: {place_details.get('name')}")
+    
+    logger.info(f"Successfully extracted {len(place_details)} fields for: {place_details.get('name')}")
     return place_details
 
 # Example usage (for testing):
